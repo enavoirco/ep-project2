@@ -30,7 +30,7 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Unauthorized: Authentication token is required' });
@@ -40,7 +40,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
 
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as { id: string; email: string };
-    const admin = db.getAdminById(decoded.id);
+    const admin = await db.getAdminById(decoded.id);
 
     if (!admin) {
       return res.status(401).json({ error: 'Unauthorized: Admin user not found' });

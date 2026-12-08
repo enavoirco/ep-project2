@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import { assertAuthConfiguration } from './api/middleware.ts';
 import { apiRouter } from './api/routes.ts';
+import { db } from './database/db.ts';
 
 export function createApp() {
   assertAuthConfiguration();
@@ -14,8 +15,15 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // Health check endpoint
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  app.get('/api/health', async (_req, res) => {
+    const dbStatus = await db.checkConnection();
+    res.json({
+      status: dbStatus.connected ? 'ok' : 'degraded',
+      database: dbStatus.backend,
+      database_connected: dbStatus.connected,
+      ...(dbStatus.error ? { database_error: dbStatus.error } : {}),
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Mount API Router

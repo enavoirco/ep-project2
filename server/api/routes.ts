@@ -10,7 +10,7 @@ export const apiRouter = Router();
 // 1. AUTHENTICATION ROUTES
 // ==========================================
 
-apiRouter.post('/auth/login', (req: Request, res: Response) => {
+apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
 
@@ -18,7 +18,7 @@ apiRouter.post('/auth/login', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Email and password are required' });
     }
 
-    const admin = db.getAdminByEmail(email);
+    const admin = await db.getAdminByEmail(email);
     if (!admin) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
@@ -30,7 +30,7 @@ apiRouter.post('/auth/login', (req: Request, res: Response) => {
 
     const token = generateToken(admin.id, admin.email);
 
-    db.logActivity(admin.id, admin.name, 'Admin Login', 'auth', admin.id, `Admin ${admin.name} logged in successfully`);
+    await db.logActivity(admin.id, admin.name, 'Admin Login', 'auth', admin.id, `Admin ${admin.name} logged in successfully`);
 
     return res.json({
       token,
@@ -55,14 +55,19 @@ apiRouter.get('/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response
 // 2. COMPANY SETTINGS (Public GET, Protected PUT)
 // ==========================================
 
-apiRouter.get('/settings', (_req: Request, res: Response) => {
-  return res.json(db.getSettings());
+apiRouter.get('/settings', async (_req: Request, res: Response) => {
+  try {
+    return res.json(await db.getSettings());
+  } catch (err: any) {
+    console.error('Error fetching settings:', err);
+    return res.status(500).json({ error: 'Failed to load company settings' });
+  }
 });
 
-apiRouter.put('/settings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.put('/settings', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const updates = req.body;
-    const settings = db.updateSettings(updates, req.admin?.id, req.admin?.name);
+    const settings = await db.updateSettings(updates, req.admin?.id, req.admin?.name);
     return res.json(settings);
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to update company settings' });
@@ -74,9 +79,9 @@ apiRouter.put('/settings', requireAuth, (req: AuthenticatedRequest, res: Respons
 // ==========================================
 
 // Public GET all locations with search & filters
-apiRouter.get('/locations', (req: Request, res: Response) => {
+apiRouter.get('/locations', async (req: Request, res: Response) => {
   try {
-    let locations = db.getLocations();
+    let locations = await db.getLocations();
 
     const { search, city, type, availability, min_price, max_price } = req.query;
 
@@ -114,14 +119,15 @@ apiRouter.get('/locations', (req: Request, res: Response) => {
 
     return res.json(locations);
   } catch (err: any) {
+    console.error('Error retrieving locations:', err);
     return res.status(500).json({ error: 'Failed to retrieve billboard locations' });
   }
 });
 
 // Public GET location by id or slug
-apiRouter.get('/locations/:idOrSlug', (req: Request, res: Response) => {
+apiRouter.get('/locations/:idOrSlug', async (req: Request, res: Response) => {
   try {
-    const loc = db.getLocationById(req.params.idOrSlug);
+    const loc = await db.getLocationById(req.params.idOrSlug);
     if (!loc) {
       return res.status(404).json({ error: 'Billboard location not found' });
     }
@@ -132,7 +138,7 @@ apiRouter.get('/locations/:idOrSlug', (req: Request, res: Response) => {
 });
 
 // Protected POST create new location
-apiRouter.post('/locations', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/locations', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const {
       name,
@@ -158,7 +164,7 @@ apiRouter.post('/locations', requireAuth, (req: AuthenticatedRequest, res: Respo
       return res.status(400).json({ error: 'Missing required billboard fields (name, city, area, address, type, dimensions, price)' });
     }
 
-    const newLoc = db.createLocation(
+    const newLoc = await db.createLocation(
       {
         slug: req.body.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
         name,
@@ -195,11 +201,11 @@ apiRouter.post('/locations', requireAuth, (req: AuthenticatedRequest, res: Respo
 });
 
 // Protected PUT update location
-apiRouter.put('/locations/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.put('/locations/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id;
     const updates = req.body;
-    const updated = db.updateLocation(id, updates, req.admin?.id, req.admin?.name);
+    const updated = await db.updateLocation(id, updates, req.admin?.id, req.admin?.name);
 
     if (!updated) {
       return res.status(404).json({ error: 'Billboard location not found' });
@@ -212,10 +218,10 @@ apiRouter.put('/locations/:id', requireAuth, (req: AuthenticatedRequest, res: Re
 });
 
 // Protected DELETE location with confirmation & relationship safeguard
-apiRouter.delete('/locations/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.delete('/locations/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const id = req.params.id;
-    const success = db.deleteLocation(id, req.admin?.id, req.admin?.name);
+    const success = await db.deleteLocation(id, req.admin?.id, req.admin?.name);
 
     if (!success) {
       return res.status(404).json({ error: 'Billboard location not found' });
@@ -232,7 +238,7 @@ apiRouter.delete('/locations/:id', requireAuth, (req: AuthenticatedRequest, res:
 // ==========================================
 
 // Public POST create enquiry / lead (Website Contact, Billboard Enquiry, Quote Request)
-apiRouter.post('/leads', (req: Request, res: Response) => {
+apiRouter.post('/leads', async (req: Request, res: Response) => {
   try {
     const {
       name,
@@ -253,24 +259,26 @@ apiRouter.post('/leads', (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Name, phone number, and email are required' });
     }
 
-    // Resolve location name if location_id is provided
+    // Resolve location name & valid location_id if location_id is provided
+    let resolvedLocationId: string | undefined = undefined;
     let location_name: string | undefined = undefined;
     if (location_id) {
-      const loc = db.getLocationById(location_id);
+      const loc = await db.getLocationById(location_id);
       if (loc) {
+        resolvedLocationId = loc.id;
         location_name = loc.name;
       }
     } else if (req.body.location_name) {
       location_name = req.body.location_name;
     }
 
-    const lead = db.createLead({
+    const lead = await db.createLead({
       name: name.trim(),
       company: (company || 'Individual / Business').trim(),
       phone: phone.trim(),
       email: email.trim().toLowerCase(),
       whatsapp: (whatsapp || phone).trim(),
-      location_id,
+      location_id: resolvedLocationId,
       location_name,
       campaign_type,
       budget,
@@ -285,11 +293,11 @@ apiRouter.post('/leads', (req: Request, res: Response) => {
     });
 
     // Record Enquiry log
-    db.createEnquiry({
+    await db.createEnquiry({
       lead_id: lead.id,
-      location_id,
+      location_id: resolvedLocationId,
       location_name,
-      form_type: source === 'Quote Request' ? 'Quote Request' : location_id ? 'Location Enquiry' : 'Contact Form',
+      form_type: source === 'Quote Request' ? 'Quote Request' : resolvedLocationId ? 'Location Enquiry' : 'Contact Form',
       payload: req.body,
     });
 
@@ -305,9 +313,9 @@ apiRouter.post('/leads', (req: Request, res: Response) => {
 });
 
 // Protected GET all CRM leads with filtering & sorting
-apiRouter.get('/admin/leads', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.get('/admin/leads', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    let leads = db.getLeads();
+    let leads = await db.getLeads();
     const { status, priority, source, search, sort } = req.query;
 
     if (search && typeof search === 'string') {
@@ -347,15 +355,18 @@ apiRouter.get('/admin/leads', requireAuth, (req: AuthenticatedRequest, res: Resp
 });
 
 // Protected GET single lead details with notes
-apiRouter.get('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.get('/admin/leads/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const lead = db.getLeadById(req.params.id);
+    const lead = await db.getLeadById(req.params.id);
     if (!lead) {
       return res.status(404).json({ error: 'Lead not found' });
     }
 
-    const notes = db.getLeadNotes(lead.id);
-    const followUps = db.getFollowUps().filter(f => f.lead_id === lead.id);
+    const [notes, allFollowUps] = await Promise.all([
+      db.getLeadNotes(lead.id),
+      db.getFollowUps(),
+    ]);
+    const followUps = allFollowUps.filter(f => f.lead_id === lead.id);
 
     return res.json({
       ...lead,
@@ -368,7 +379,7 @@ apiRouter.get('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, res: 
 });
 
 // Protected POST create lead manually by admin
-apiRouter.post('/admin/leads', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/admin/leads', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const {
       name,
@@ -394,20 +405,24 @@ apiRouter.post('/admin/leads', requireAuth, (req: AuthenticatedRequest, res: Res
       return res.status(400).json({ error: 'Customer name, phone, and email are required' });
     }
 
+    let resolvedLocationId: string | undefined = undefined;
     let location_name: string | undefined = undefined;
     if (location_id) {
-      const loc = db.getLocationById(location_id);
-      if (loc) location_name = loc.name;
+      const loc = await db.getLocationById(location_id);
+      if (loc) {
+        resolvedLocationId = loc.id;
+        location_name = loc.name;
+      }
     }
 
-    const lead = db.createLead(
+    const lead = await db.createLead(
       {
         name,
         company: company || 'Individual',
         phone,
         email,
         whatsapp: whatsapp || phone,
-        location_id,
+        location_id: resolvedLocationId,
         location_name,
         campaign_type,
         budget,
@@ -432,9 +447,9 @@ apiRouter.post('/admin/leads', requireAuth, (req: AuthenticatedRequest, res: Res
 });
 
 // Protected PUT update lead
-apiRouter.put('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.put('/admin/leads/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const updated = db.updateLead(req.params.id, req.body, req.admin?.id, req.admin?.name);
+    const updated = await db.updateLead(req.params.id, req.body, req.admin?.id, req.admin?.name);
     if (!updated) {
       return res.status(404).json({ error: 'Lead not found' });
     }
@@ -445,19 +460,19 @@ apiRouter.put('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, res: 
 });
 
 // Protected POST add note to lead
-apiRouter.post('/admin/leads/:id/notes', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/admin/leads/:id/notes', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { note } = req.body;
     if (!note || !note.trim()) {
       return res.status(400).json({ error: 'Note text cannot be empty' });
     }
 
-    const lead = db.getLeadById(req.params.id);
+    const lead = await db.getLeadById(req.params.id);
     if (!lead) {
       return res.status(404).json({ error: 'Lead not found' });
     }
 
-    const newNote = db.addLeadNote(lead.id, note.trim(), req.admin?.name || 'Admin');
+    const newNote = await db.addLeadNote(lead.id, note.trim(), req.admin?.name || 'Admin');
     return res.status(201).json(newNote);
   } catch (err: any) {
     return res.status(500).json({ error: 'Failed to save note' });
@@ -465,9 +480,9 @@ apiRouter.post('/admin/leads/:id/notes', requireAuth, (req: AuthenticatedRequest
 });
 
 // Protected POST convert lead to customer
-apiRouter.post('/admin/leads/:id/convert-customer', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/admin/leads/:id/convert-customer', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const customer = db.convertLeadToCustomer(req.params.id, req.admin?.id, req.admin?.name);
+    const customer = await db.convertLeadToCustomer(req.params.id, req.admin?.id, req.admin?.name);
     if (!customer) {
       return res.status(404).json({ error: 'Lead not found or could not be converted' });
     }
@@ -478,9 +493,9 @@ apiRouter.post('/admin/leads/:id/convert-customer', requireAuth, (req: Authentic
 });
 
 // Protected DELETE lead
-apiRouter.delete('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.delete('/admin/leads/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const success = db.deleteLead(req.params.id, req.admin?.id, req.admin?.name);
+    const success = await db.deleteLead(req.params.id, req.admin?.id, req.admin?.name);
     if (!success) {
       return res.status(404).json({ error: 'Lead not found' });
     }
@@ -494,19 +509,23 @@ apiRouter.delete('/admin/leads/:id', requireAuth, (req: AuthenticatedRequest, re
 // 5. FOLLOW-UPS
 // ==========================================
 
-apiRouter.get('/admin/follow-ups', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  return res.json(db.getFollowUps());
+apiRouter.get('/admin/follow-ups', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json(await db.getFollowUps());
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to retrieve follow-ups' });
+  }
 });
 
-apiRouter.post('/admin/follow-ups', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/admin/follow-ups', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { lead_id, title, due_date, status, notes } = req.body;
-    const lead = db.getLeadById(lead_id);
+    const lead = await db.getLeadById(lead_id);
     if (!lead) {
       return res.status(400).json({ error: 'Valid lead ID is required' });
     }
 
-    const item = db.createFollowUp({
+    const item = await db.createFollowUp({
       lead_id,
       lead_name: lead.name,
       lead_company: lead.company,
@@ -523,9 +542,9 @@ apiRouter.post('/admin/follow-ups', requireAuth, (req: AuthenticatedRequest, res
   }
 });
 
-apiRouter.put('/admin/follow-ups/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.put('/admin/follow-ups/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const updated = db.updateFollowUp(req.params.id, req.body);
+    const updated = await db.updateFollowUp(req.params.id, req.body);
     if (!updated) {
       return res.status(404).json({ error: 'Follow-up not found' });
     }
@@ -535,9 +554,9 @@ apiRouter.put('/admin/follow-ups/:id', requireAuth, (req: AuthenticatedRequest, 
   }
 });
 
-apiRouter.delete('/admin/follow-ups/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.delete('/admin/follow-ups/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const success = db.deleteFollowUp(req.params.id);
+    const success = await db.deleteFollowUp(req.params.id);
     if (!success) {
       return res.status(404).json({ error: 'Follow-up not found' });
     }
@@ -551,18 +570,22 @@ apiRouter.delete('/admin/follow-ups/:id', requireAuth, (req: AuthenticatedReques
 // 6. CUSTOMERS
 // ==========================================
 
-apiRouter.get('/admin/customers', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  return res.json(db.getCustomers());
+apiRouter.get('/admin/customers', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json(await db.getCustomers());
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to retrieve customers' });
+  }
 });
 
-apiRouter.post('/admin/customers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.post('/admin/customers', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { name, company, phone, email, address, notes, total_spend, status } = req.body;
     if (!name || !phone || !email) {
       return res.status(400).json({ error: 'Customer name, phone, and email are required' });
     }
 
-    const customer = db.createCustomer(
+    const customer = await db.createCustomer(
       {
         name,
         company: company || 'Individual',
@@ -583,9 +606,9 @@ apiRouter.post('/admin/customers', requireAuth, (req: AuthenticatedRequest, res:
   }
 });
 
-apiRouter.put('/admin/customers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.put('/admin/customers/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const updated = db.updateCustomer(req.params.id, req.body, req.admin?.id, req.admin?.name);
+    const updated = await db.updateCustomer(req.params.id, req.body, req.admin?.id, req.admin?.name);
     if (!updated) {
       return res.status(404).json({ error: 'Customer not found' });
     }
@@ -595,9 +618,9 @@ apiRouter.put('/admin/customers/:id', requireAuth, (req: AuthenticatedRequest, r
   }
 });
 
-apiRouter.delete('/admin/customers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+apiRouter.delete('/admin/customers/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const success = db.deleteCustomer(req.params.id, req.admin?.id, req.admin?.name);
+    const success = await db.deleteCustomer(req.params.id, req.admin?.id, req.admin?.name);
     if (!success) {
       return res.status(404).json({ error: 'Customer not found' });
     }
@@ -611,14 +634,26 @@ apiRouter.delete('/admin/customers/:id', requireAuth, (req: AuthenticatedRequest
 // 7. ENQUIRIES, ACTIVITY & STATS
 // ==========================================
 
-apiRouter.get('/admin/enquiries', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  return res.json(db.getEnquiries());
+apiRouter.get('/admin/enquiries', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json(await db.getEnquiries());
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to retrieve enquiries' });
+  }
 });
 
-apiRouter.get('/admin/activity', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  return res.json(db.getActivityLogs(100));
+apiRouter.get('/admin/activity', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json(await db.getActivityLogs(100));
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to retrieve activity logs' });
+  }
 });
 
-apiRouter.get('/admin/stats', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
-  return res.json(db.getDashboardStats());
+apiRouter.get('/admin/stats', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    return res.json(await db.getDashboardStats());
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to retrieve dashboard stats' });
+  }
 });
