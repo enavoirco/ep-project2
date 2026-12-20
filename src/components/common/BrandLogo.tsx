@@ -14,7 +14,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   if (variant === 'badge') {
     return (
       <img
-        src="/logo.svg"
+        src="/BB-logo.jpg"
         alt="Bhagyalaxmi Billboards Logo"
         className={`object-contain rounded shadow-xs ${className}`}
       />
@@ -25,7 +25,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     <div className={`flex items-center gap-3 ${className}`}>
       {/* Official Billboard B Emblem */}
       <img
-        src="/logo.svg"
+        src="/BB-logo.jpg"
         alt="Bhagyalaxmi Billboards"
         className="h-11 w-auto object-contain rounded shadow-xs"
       />
